@@ -481,7 +481,11 @@ public:
 _EXPORT_STD template <class _Elem>
 struct char_traits : _Char_traits<_Elem, long> { // properties of a string or stream unknown element
 #ifndef _ALLOW_ANY_TYPE_IN_STD_CHAR_TRAITS
-    static_assert(is_integral_v<_Elem>,
+    static_assert(_Is_any_of_v<_Elem,
+#ifdef __cpp_char8_t
+                      char8_t,
+#endif // defined(__cpp_char8_t)
+                      char, signed char, unsigned char, wchar_t, short, unsigned short, char16_t, char32_t>,
         "Standard char_traits is only provided for char, wchar_t, char8_t, char16_t, and char32_t. "
         "See N5054 [char.traits].");
 #endif // _ALLOW_ANY_TYPE_IN_STD_CHAR_TRAITS
