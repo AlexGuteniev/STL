@@ -12037,8 +12037,34 @@ namespace {
         template <class>
         struct _Partial_sum_traits;
 
+        struct _Partial_sum_traits_integral {
+            static __m256i _Load_avx(const void* const _Src) noexcept {
+                return _mm256_loadu_si256(reinterpret_cast<const __m256i*>(_Src));
+            }
+
+            static void _Store_avx(void* const _Dest, const __m256i _Val) noexcept {
+                return _mm256_storeu_si256(reinterpret_cast<__m256i*>(_Dest), _Val);
+            }
+
+            static __m128i _Load_sse(const void* const _Src) noexcept {
+                return _mm_loadu_si128(reinterpret_cast<const __m128i*>(_Src));
+            }
+
+            static void _Store_sse(void* const _Dest, const __m128i _Val) noexcept {
+                return _mm_storeu_si128(reinterpret_cast<__m128i*>(_Dest), _Val);
+            }
+
+            static __m128i _Sse_from_avx(const __m256i _Val) noexcept {
+                return _mm256_castsi256_si128(_Val);
+            }
+
+            static __m256i _Avx_from_sse(const __m128i _Val) noexcept {
+                return _mm256_castsi128_si256(_Val);
+            }
+        };
+
         template <>
-        struct _Partial_sum_traits<uint8_t> {
+        struct _Partial_sum_traits<uint8_t> : _Partial_sum_traits_integral {
             static __m256i _Set_avx(const uint8_t _Val) noexcept {
                 return _mm256_broadcastb_epi8(_mm_cvtsi32_si128(_Val));
             }
@@ -12112,7 +12138,7 @@ namespace {
         };
 
         template <>
-        struct _Partial_sum_traits<uint16_t> {
+        struct _Partial_sum_traits<uint16_t> : _Partial_sum_traits_integral {
             static __m256i _Set_avx(const uint16_t _Val) noexcept {
                 return _mm256_broadcastw_epi16(_mm_cvtsi32_si128(_Val));
             }
@@ -12184,7 +12210,7 @@ namespace {
         };
 
         template <>
-        struct _Partial_sum_traits<uint32_t> {
+        struct _Partial_sum_traits<uint32_t> : _Partial_sum_traits_integral {
             static __m256i _Set_avx(const uint32_t _Val) noexcept {
                 return _mm256_broadcastd_epi32(_mm_cvtsi32_si128(_Val));
             }
@@ -12249,6 +12275,196 @@ namespace {
                 }
             }
         };
+
+        template <>
+        struct _Partial_sum_traits<float> {
+            static __m256 _Load_avx(const void* const _Src) noexcept {
+                return _mm256_loadu_ps(reinterpret_cast<const float*>(_Src));
+            }
+
+            static void _Store_avx(void* const _Dest, const __m256 _Val) noexcept {
+                return _mm256_storeu_ps(reinterpret_cast<float*>(_Dest), _Val);
+            }
+
+            static __m128 _Load_sse(const void* const _Src) noexcept {
+                return _mm_loadu_ps(reinterpret_cast<const float*>(_Src));
+            }
+
+            static void _Store_sse(void* const _Dest, const __m128 _Val) noexcept {
+                return _mm_storeu_ps(reinterpret_cast<float*>(_Dest), _Val);
+            }
+
+            static __m128 _Sse_from_avx(const __m256 _Val) noexcept {
+                return _mm256_castps256_ps128(_Val);
+            }
+
+            static __m256 _Avx_from_sse(const __m128 _Val) noexcept {
+                return _mm256_castps128_ps256(_Val);
+            }
+
+            static __m256 _Set_avx(const float _Val) noexcept {
+                return _mm256_set1_ps(_Val);
+            }
+
+            static float _Extract_avx(const __m256 _Val) noexcept {
+                return _mm256_cvtss_f32(_Val);
+            }
+
+            static __m256 _Partial_sum_within_vector_avx(const __m256 _Val) noexcept {
+                // In-lane parallel sum
+                const __m256 _Sh1  = _mm256_castsi256_ps(_mm256_bslli_epi128(_mm256_castps_si256(_Val), 4));
+                const __m256 _Val1 = _mm256_add_ps(_Val, _Sh1);
+                const __m256 _Sh2  = _mm256_shuffle_ps(_mm256_setzero_ps(), _Val1, _MM_SHUFFLE(1, 0, 0, 0));
+                const __m256 _Val2 = _mm256_add_ps(_Val1, _Sh2);
+                // Propagate low lane sum across high lane
+                const __m128 _Val2_lo         = _mm256_castps256_ps128(_Val2);
+                const __m128 _Low_lane_sum    = _mm_shuffle_ps(_Val2_lo, _Val2_lo, _MM_SHUFFLE(3, 3, 3, 3));
+                const __m256 _Low_lane_sum_hi = _mm256_insertf128_ps(_mm256_setzero_ps(), _Low_lane_sum, 1);
+                const __m256 _Val3            = _mm256_add_ps(_Val2, _Low_lane_sum_hi);
+                return _Val3;
+            }
+
+            template <_Inclusion _In>
+            static __forceinline __m256 _Update_with_carry_avx(const __m256 _Val, __m256& _Carry) noexcept {
+                if constexpr (_In == _Inclusion::_Inclusive) {
+                    const __m256 _Result = _mm256_add_ps(_Val, _Carry);
+                    _Carry               = _mm256_permutevar8x32_ps(_Result, _mm256_set1_epi32(7));
+                    return _Result;
+                } else {
+                    const __m256 _Rot        = _mm256_permutevar8x32_ps(_Val, _mm256_set_epi32(6, 5, 4, 3, 2, 1, 0, 7));
+                    const __m256 _Sum        = _mm256_add_ps(_Rot, _Carry);
+                    const __m256 _Carry_next = _mm256_broadcastss_ps(_mm256_castps256_ps128(_Sum));
+                    const __m256 _Result     = _mm256_blend_ps(_Sum, _Carry, 1);
+                    _Carry                   = _Carry_next;
+                    return _Result;
+                }
+            }
+
+            static __m128 _Set_sse(const float _Val) noexcept {
+                return _mm_set1_ps(_Val);
+            }
+
+            static float _Extract_ese(const __m128 _Val) noexcept {
+                return _mm_cvtss_f32(_Val);
+            }
+
+            static __m128 _Partial_sum_within_vector_sse(const __m128 _Val) noexcept {
+                const __m128 _Sh1  = _mm_castsi128_ps(_mm_bslli_si128(_mm_castps_si128(_Val), 4));
+                const __m128 _Val1 = _mm_add_ps(_Val, _Sh1);
+                const __m128 _Sh2  = _mm_shuffle_ps(_mm_setzero_ps(), _Val1, _MM_SHUFFLE(1, 0, 0, 0));
+                const __m128 _Val2 = _mm_add_ps(_Val1, _Sh2);
+                return _Val2;
+            }
+
+            template <_Inclusion _In>
+            static __forceinline __m128 _Update_with_carry_sse(const __m128 _Val, __m128& _Carry) noexcept {
+                if constexpr (_In == _Inclusion::_Inclusive) {
+                    const __m128 _Result = _mm_add_ps(_Val, _Carry);
+                    _Carry               = _mm_shuffle_ps(_Result, _Result, _MM_SHUFFLE(3, 3, 3, 3));
+                    return _Result;
+                } else {
+                    const __m128 _Rot        = _mm_shuffle_ps(_Val, _Val, _MM_SHUFFLE(2, 1, 0, 3));
+                    const __m128 _Sum        = _mm_add_ps(_Rot, _Carry);
+                    const __m128 _Carry_next = _mm_shuffle_ps(_Sum, _Sum, _MM_SHUFFLE(0, 0, 0, 0));
+                    const __m128 _Result     = _mm_blend_ps(_Sum, _Carry, 1);
+                    _Carry                   = _Carry_next;
+                    return _Result;
+                }
+            }
+        };
+
+        template <>
+        struct _Partial_sum_traits<double> {
+            static __m256d _Load_avx(const void* const _Src) noexcept {
+                return _mm256_loadu_pd(reinterpret_cast<const double*>(_Src));
+            }
+
+            static void _Store_avx(void* const _Dest, const __m256d _Val) noexcept {
+                return _mm256_storeu_pd(reinterpret_cast<double*>(_Dest), _Val);
+            }
+
+            static __m128d _Load_sse(const void* const _Src) noexcept {
+                return _mm_loadu_pd(reinterpret_cast<const double*>(_Src));
+            }
+
+            static void _Store_sse(void* const _Dest, const __m128d _Val) noexcept {
+                return _mm_storeu_pd(reinterpret_cast<double*>(_Dest), _Val);
+            }
+
+            static __m128d _Sse_from_avx(const __m256d _Val) noexcept {
+                return _mm256_castpd256_pd128(_Val);
+            }
+
+            static __m256d _Avx_from_sse(const __m128d _Val) noexcept {
+                return _mm256_castpd128_pd256(_Val);
+            }
+
+            static __m256d _Set_avx(const double _Val) noexcept {
+                return _mm256_set1_pd(_Val);
+            }
+
+            static double _Extract_avx(const __m256d _Val) noexcept {
+                return _mm256_cvtsd_f64(_Val);
+            }
+
+            static __m256d _Partial_sum_within_vector_avx(const __m256d _Val) noexcept {
+                // In-lane parallel sum
+                const __m256d _Sh   = _mm256_shuffle_pd(_mm256_setzero_pd(), _Val, 0);
+                const __m256d _Val1 = _mm256_add_pd(_Val, _Sh);
+                // Propagate low lane sum across high lane
+                const __m128d _Val2_lo         = _mm256_castpd256_pd128(_Val1);
+                const __m128d _Low_lane_sum    = _mm_shuffle_pd(_Val2_lo, _Val2_lo, 0x3);
+                const __m256d _Low_lane_sum_hi = _mm256_insertf128_pd(_mm256_setzero_pd(), _Low_lane_sum, 1);
+                const __m256d _Val2            = _mm256_add_pd(_Val1, _Low_lane_sum_hi);
+                return _Val2;
+            }
+
+            template <_Inclusion _In>
+            static __forceinline __m256d _Update_with_carry_avx(const __m256d _Val, __m256d& _Carry) noexcept {
+                if constexpr (_In == _Inclusion::_Inclusive) {
+                    const __m256d _Result = _mm256_add_pd(_Val, _Carry);
+                    _Carry                = _mm256_permute4x64_pd(_Result, _MM_SHUFFLE(3, 3, 3, 3));
+                    return _Result;
+                } else {
+                    const __m256d _Rot        = _mm256_permute4x64_pd(_Val, _MM_SHUFFLE(2, 1, 0, 3));
+                    const __m256d _Sum        = _mm256_add_pd(_Rot, _Carry);
+                    const __m256d _Carry_next = _mm256_broadcastsd_pd(_mm256_castpd256_pd128(_Sum));
+                    const __m256d _Result     = _mm256_blend_pd(_Sum, _Carry, 1);
+                    _Carry                    = _Carry_next;
+                    return _Result;
+                }
+            }
+
+            static __m128d _Set_sse(const double _Val) noexcept {
+                return _mm_set1_pd(_Val);
+            }
+
+            static double _Extract_ese(const __m128d _Val) noexcept {
+                return _mm_cvtsd_f64(_Val);
+            }
+
+            static __m128d _Partial_sum_within_vector_sse(const __m128d _Val) noexcept {
+                const __m128d _Sh   = _mm_shuffle_pd(_mm_setzero_pd(), _Val, 0);
+                const __m128d _Val1 = _mm_add_pd(_Val, _Sh);
+                return _Val1;
+            }
+
+            template <_Inclusion _In>
+            static __forceinline __m128d _Update_with_carry_sse(const __m128d _Val, __m128d& _Carry) noexcept {
+                if constexpr (_In == _Inclusion::_Inclusive) {
+                    const __m128d _Result = _mm_add_pd(_Val, _Carry);
+                    _Carry                = _mm_shuffle_pd(_Result, _Result, _MM_SHUFFLE(3, 3, 3, 3));
+                    return _Result;
+                } else {
+                    const __m128d _Rot        = _mm_shuffle_pd(_Val, _Val, _MM_SHUFFLE(2, 1, 0, 3));
+                    const __m128d _Sum        = _mm_add_pd(_Rot, _Carry);
+                    const __m128d _Carry_next = _mm_shuffle_pd(_Sum, _Sum, _MM_SHUFFLE(0, 0, 0, 0));
+                    const __m128d _Result     = _mm_blend_pd(_Sum, _Carry, 1);
+                    _Carry                    = _Carry_next;
+                    return _Result;
+                }
+            }
+        };
 #endif // ^^^ !defined(_M_ARM64EC) ^^^
 
         template <_Inclusion _In, class _Ty>
@@ -12261,24 +12477,24 @@ namespace {
                 const void* _Stop = _First;
                 _Advance_bytes(_Stop, _Avx_length);
 
-                __m256i _Carry = _Traits::_Set_avx(_Init);
+                auto _Carry = _Traits::_Set_avx(_Init);
                 do {
-                    const __m256i _Val0 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(_First));
-                    const __m256i _Val1 = _Traits::_Partial_sum_within_vector_avx(_Val0);
-                    const __m256i _Val2 = _Traits::template _Update_with_carry_avx<_In>(_Val1, _Carry);
-                    _mm256_storeu_si256(reinterpret_cast<__m256i*>(_Dest), _Val2);
+                    const auto _Val0 = _Traits::_Load_avx(_First);
+                    const auto _Val1 = _Traits::_Partial_sum_within_vector_avx(_Val0);
+                    const auto _Val2 = _Traits::template _Update_with_carry_avx<_In>(_Val1, _Carry);
+                    _Traits::_Store_avx(_Dest, _Val2);
 
                     _Advance_bytes(_First, 32);
                     _Advance_bytes(_Dest, 32);
                 } while (_First != _Stop);
 
                 if (_Length & 0x10) {
-                    __m128i _Carry_sse  = _mm256_castsi256_si128(_Carry);
-                    const __m128i _Val0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(_First));
-                    const __m128i _Val1 = _Traits::_Partial_sum_within_vector_sse(_Val0);
-                    const __m128i _Val2 = _Traits::template _Update_with_carry_sse<_In>(_Val1, _Carry_sse);
-                    _mm_storeu_si128(reinterpret_cast<__m128i*>(_Dest), _Val2);
-                    _Carry = _mm256_castsi128_si256(_Carry_sse);
+                    auto _Carry_sse  = _Traits::_Sse_from_avx(_Carry);
+                    const auto _Val0 = _Traits::_Load_sse(_First);
+                    const auto _Val1 = _Traits::_Partial_sum_within_vector_sse(_Val0);
+                    const auto _Val2 = _Traits::template _Update_with_carry_sse<_In>(_Val1, _Carry_sse);
+                    _Traits::_Store_sse(_Dest, _Val2);
+                    _Carry = _Traits::_Avx_from_sse(_Carry_sse);
 
                     _Advance_bytes(_First, 16);
                     _Advance_bytes(_Dest, 16);
@@ -12291,12 +12507,12 @@ namespace {
                 const void* _Stop = _First;
                 _Advance_bytes(_Stop, _Sse_length);
 
-                __m128i _Carry = _Traits::_Set_sse(_Init);
+                auto _Carry = _Traits::_Set_sse(_Init);
                 do {
-                    const __m128i _Val0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(_First));
-                    const __m128i _Val1 = _Traits::_Partial_sum_within_vector_sse(_Val0);
-                    const __m128i _Val2 = _Traits::template _Update_with_carry_sse<_In>(_Val1, _Carry);
-                    _mm_storeu_si128(reinterpret_cast<__m128i*>(_Dest), _Val2);
+                    const auto _Val0 = _Traits::_Load_sse(_First);
+                    const auto _Val1 = _Traits::_Partial_sum_within_vector_sse(_Val0);
+                    const auto _Val2 = _Traits::template _Update_with_carry_sse<_In>(_Val1, _Carry);
+                    _Traits::_Store_sse(_Dest, _Val2);
 
                     _Advance_bytes(_First, 16);
                     _Advance_bytes(_Dest, 16);
@@ -12349,6 +12565,16 @@ __declspec(noalias) void __stdcall __std_inclusive_scan_4(
     _Partial_sum::_Impl<_Partial_sum::_Inclusion::_Inclusive>(_First, _Last, _Dest, _Init);
 }
 
+__declspec(noalias) void __stdcall __std_inclusive_scan_f(
+    const void* _First, const void* _Last, void* _Dest, float _Init) noexcept {
+    _Partial_sum::_Impl<_Partial_sum::_Inclusion::_Inclusive>(_First, _Last, _Dest, _Init);
+}
+
+__declspec(noalias) void __stdcall __std_inclusive_scan_d(
+    const void* _First, const void* _Last, void* _Dest, double _Init) noexcept {
+    _Partial_sum::_Impl<_Partial_sum::_Inclusion::_Inclusive>(_First, _Last, _Dest, _Init);
+}
+
 __declspec(noalias) void __stdcall __std_exclusive_scan_1(
     const void* _First, const void* _Last, void* _Dest, uint8_t _Init) noexcept {
     _Partial_sum::_Impl<_Partial_sum::_Inclusion::_Exclusive>(_First, _Last, _Dest, _Init);
@@ -12361,6 +12587,16 @@ __declspec(noalias) void __stdcall __std_exclusive_scan_2(
 
 __declspec(noalias) void __stdcall __std_exclusive_scan_4(
     const void* _First, const void* _Last, void* _Dest, uint32_t _Init) noexcept {
+    _Partial_sum::_Impl<_Partial_sum::_Inclusion::_Exclusive>(_First, _Last, _Dest, _Init);
+}
+
+__declspec(noalias) void __stdcall __std_exclusive_scan_f(
+    const void* _First, const void* _Last, void* _Dest, float _Init) noexcept {
+    _Partial_sum::_Impl<_Partial_sum::_Inclusion::_Exclusive>(_First, _Last, _Dest, _Init);
+}
+
+__declspec(noalias) void __stdcall __std_exclusive_scan_d(
+    const void* _First, const void* _Last, void* _Dest, double _Init) noexcept {
     _Partial_sum::_Impl<_Partial_sum::_Inclusion::_Exclusive>(_First, _Last, _Dest, _Init);
 }
 

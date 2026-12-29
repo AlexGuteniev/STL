@@ -35,6 +35,10 @@ __declspec(noalias) void __stdcall __std_inclusive_scan_2(
     const void* _First, const void* _Last, void* _Dest, uint16_t _Init) noexcept;
 __declspec(noalias) void __stdcall __std_inclusive_scan_4(
     const void* _First, const void* _Last, void* _Dest, uint32_t _Init) noexcept;
+__declspec(noalias) void __stdcall __std_inclusive_scan_f(
+    const void* _First, const void* _Last, void* _Dest, float _Init) noexcept;
+__declspec(noalias) void __stdcall __std_inclusive_scan_d(
+    const void* _First, const void* _Last, void* _Dest, double _Init) noexcept;
 
 __declspec(noalias) void __stdcall __std_exclusive_scan_1(
     const void* _First, const void* _Last, void* _Dest, uint8_t _Init) noexcept;
@@ -42,13 +46,18 @@ __declspec(noalias) void __stdcall __std_exclusive_scan_2(
     const void* _First, const void* _Last, void* _Dest, uint16_t _Init) noexcept;
 __declspec(noalias) void __stdcall __std_exclusive_scan_4(
     const void* _First, const void* _Last, void* _Dest, uint32_t _Init) noexcept;
+__declspec(noalias) void __stdcall __std_exclusive_scan_f(
+    const void* _First, const void* _Last, void* _Dest, float _Init) noexcept;
+__declspec(noalias) void __stdcall __std_exclusive_scan_d(
+    const void* _First, const void* _Last, void* _Dest, double _Init) noexcept;
 #endif // ^^^ _VECTORIZED_PARTIAL_SUM ^^^
 } // extern "C"
 
 _STD_BEGIN
 #if _VECTORIZED_PARTIAL_SUM
 template <class _Ty>
-_INLINE_VAR constexpr bool _Is_partial_sum_element_safe = _Is_nonbool_integral<_Ty> && sizeof(_Ty) <= 4;
+_INLINE_VAR constexpr bool _Is_partial_sum_element_safe =
+    _Is_nonbool_integral<_Ty> && sizeof(_Ty) <= 4 || is_floating_point_v<_Ty>;
 
 template <class _InIt, class _OutIt, class _BinOp>
 _INLINE_VAR constexpr bool _Are_partial_sum_iterators_safe =
@@ -60,7 +69,11 @@ _INLINE_VAR constexpr bool _Are_partial_sum_iterators_safe =
 template <class _Ty>
 __declspec(noalias) void _Inclusive_scan_vectorized(
     const _Ty* const _First, const _Ty* const _Last, _Ty* const _Dest, const _Ty _Init = {}) noexcept {
-    if constexpr (sizeof(_Ty) == 1) {
+    if constexpr (is_same_v<_Ty, float>) {
+        ::__std_inclusive_scan_f(_First, _Last, _Dest, _Init);
+    } else if constexpr (_Is_any_of_v<_Ty, double, long double>) {
+        ::__std_inclusive_scan_d(_First, _Last, _Dest, _Init);
+    } else if constexpr (sizeof(_Ty) == 1) {
         ::__std_inclusive_scan_1(_First, _Last, _Dest, static_cast<uint8_t>(_Init));
     } else if constexpr (sizeof(_Ty) == 2) {
         ::__std_inclusive_scan_2(_First, _Last, _Dest, static_cast<uint16_t>(_Init));
@@ -74,7 +87,11 @@ __declspec(noalias) void _Inclusive_scan_vectorized(
 template <class _Ty>
 __declspec(noalias) void _Exclusive_scan_vectorized(
     const _Ty* const _First, const _Ty* const _Last, _Ty* const _Dest, const _Ty _Init) noexcept {
-    if constexpr (sizeof(_Ty) == 1) {
+    if constexpr (is_same_v<_Ty, float>) {
+        ::__std_exclusive_scan_f(_First, _Last, _Dest, _Init);
+    } else if constexpr (_Is_any_of_v<_Ty, double, long double>) {
+        ::__std_exclusive_scan_d(_First, _Last, _Dest, _Init);
+    } else if constexpr (sizeof(_Ty) == 1) {
         ::__std_exclusive_scan_1(_First, _Last, _Dest, static_cast<uint8_t>(_Init));
     } else if constexpr (sizeof(_Ty) == 2) {
         ::__std_exclusive_scan_2(_First, _Last, _Dest, static_cast<uint16_t>(_Init));
