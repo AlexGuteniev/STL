@@ -111,4 +111,18 @@ BENCHMARK(bm_inclusive_scan_in_place<std::uint64_t>)->Apply(common_args);
 BENCHMARK(bm_exclusive_scan<std::uint64_t>)->Apply(common_args);
 BENCHMARK(bm_exclusive_scan_in_place<std::uint64_t>)->Apply(common_args);
 
+BENCHMARK(bm_partial_sum<float>)->Apply(common_args);
+BENCHMARK(bm_partial_sum_in_place<float>)->Apply(common_args);
+BENCHMARK(bm_inclusive_scan<float>)->Apply(common_args);
+BENCHMARK(bm_inclusive_scan_in_place<float>)->Apply(common_args);
+BENCHMARK(bm_exclusive_scan<float>)->Apply(common_args);
+BENCHMARK(bm_exclusive_scan_in_place<float>)->Apply(common_args);
+
+BENCHMARK(bm_partial_sum<double>)->Apply(common_args);
+BENCHMARK(bm_partial_sum_in_place<double>)->Apply(common_args);
+BENCHMARK(bm_inclusive_scan<double>)->Apply(common_args);
+BENCHMARK(bm_inclusive_scan_in_place<double>)->Apply(common_args);
+BENCHMARK(bm_exclusive_scan<double>)->Apply(common_args);
+BENCHMARK(bm_exclusive_scan_in_place<double>)->Apply(common_args);
+
 BENCHMARK_MAIN();
