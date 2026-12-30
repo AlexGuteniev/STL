@@ -12061,6 +12061,14 @@ namespace {
             static __m256i _Avx_from_sse(const __m128i _Val) noexcept {
                 return _mm256_castsi128_si256(_Val);
             }
+
+            static __m256i _Zero_avx() noexcept {
+                return _mm256_setzero_si256(); // Unused; see _Partial_sum_traits<float>::_Zero_avx()
+            }
+
+            static __m128i _Zero_sse() noexcept {
+                return _mm_setzero_si128(); // Unused; see _Partial_sum_traits<float>::_Zero_avx()
+            }
         };
 
         template <>
@@ -12073,7 +12081,7 @@ namespace {
                 return static_cast<uint8_t>(_mm256_cvtsi256_si32(_Val));
             }
 
-            static __m256i _Partial_sum_within_vector_avx(const __m256i _Val) noexcept {
+            static __m256i _Partial_sum_within_vector_avx(const __m256i _Val, __m256i) noexcept {
                 // In-lane parallel sum
                 const __m256i _Val1 = _mm256_add_epi8(_Val, _mm256_bslli_epi128(_Val, 1));
                 const __m256i _Val2 = _mm256_add_epi8(_Val1, _mm256_bslli_epi128(_Val1, 2));
@@ -12113,7 +12121,7 @@ namespace {
                 return static_cast<uint8_t>(_mm_cvtsi128_si32(_Val));
             }
 
-            static __m128i _Partial_sum_within_vector_sse(const __m128i _Val) noexcept {
+            static __m128i _Partial_sum_within_vector_sse(const __m128i _Val, __m128i) noexcept {
                 const __m128i _Val1 = _mm_add_epi8(_Val, _mm_bslli_si128(_Val, 1));
                 const __m128i _Val2 = _mm_add_epi8(_Val1, _mm_bslli_si128(_Val1, 2));
                 const __m128i _Val3 = _mm_add_epi8(_Val2, _mm_bslli_si128(_Val2, 4));
@@ -12147,7 +12155,7 @@ namespace {
                 return static_cast<uint16_t>(_mm256_cvtsi256_si32(_Val));
             }
 
-            static __m256i _Partial_sum_within_vector_avx(const __m256i _Val) noexcept {
+            static __m256i _Partial_sum_within_vector_avx(const __m256i _Val, __m256i) noexcept {
                 // In-lane parallel sum
                 const __m256i _Val1 = _mm256_add_epi16(_Val, _mm256_bslli_epi128(_Val, 2));
                 const __m256i _Val2 = _mm256_add_epi16(_Val1, _mm256_bslli_epi128(_Val1, 4));
@@ -12186,7 +12194,7 @@ namespace {
                 return static_cast<uint16_t>(_mm_cvtsi128_si32(_Val));
             }
 
-            static __m128i _Partial_sum_within_vector_sse(const __m128i _Val) noexcept {
+            static __m128i _Partial_sum_within_vector_sse(const __m128i _Val, __m128i) noexcept {
                 const __m128i _Val1 = _mm_add_epi16(_Val, _mm_bslli_si128(_Val, 2));
                 const __m128i _Val2 = _mm_add_epi16(_Val1, _mm_bslli_si128(_Val1, 4));
                 const __m128i _Val3 = _mm_add_epi16(_Val2, _mm_bslli_si128(_Val2, 8));
@@ -12219,7 +12227,7 @@ namespace {
                 return static_cast<uint32_t>(_mm256_cvtsi256_si32(_Val));
             }
 
-            static __m256i _Partial_sum_within_vector_avx(const __m256i _Val) noexcept {
+            static __m256i _Partial_sum_within_vector_avx(const __m256i _Val, __m256i) noexcept {
                 // In-lane parallel sum
                 const __m256i _Val1 = _mm256_add_epi32(_Val, _mm256_bslli_epi128(_Val, 4));
                 const __m256i _Val2 = _mm256_add_epi32(_Val1, _mm256_bslli_epi128(_Val1, 8));
@@ -12254,7 +12262,7 @@ namespace {
                 return static_cast<uint32_t>(_mm_cvtsi128_si32(_Val));
             }
 
-            static __m128i _Partial_sum_within_vector_sse(const __m128i _Val) noexcept {
+            static __m128i _Partial_sum_within_vector_sse(const __m128i _Val, __m128i) noexcept {
                 const __m128i _Val1 = _mm_add_epi32(_Val, _mm_bslli_si128(_Val, 4));
                 const __m128i _Val2 = _mm_add_epi32(_Val1, _mm_bslli_si128(_Val1, 8));
                 return _Val2;
@@ -12310,16 +12318,28 @@ namespace {
                 return _mm256_cvtss_f32(_Val);
             }
 
-            static __m256 _Partial_sum_within_vector_avx(const __m256 _Val) noexcept {
+            static __m256 _Zero_avx() noexcept {
+                // Compute "neutral" zero, that when adding to positive and negative zero, would result in positive and
+                // negative zero respecively. Also called "(true) additive identity".
+                // Usually +0.0 + -0.0 results in +0.0. In this case -0.0 is "neutral" zero.
+                // With downward rounding mode, +0.0 + -0.0 results in -0.0. In this case +0.0 is "neutral" zero.
+                // We must respect downward rounding mode with /fp:strict and with #pragma fenv_access(on).
+                const __m256 _NegatveZero    = _mm256_set1_ps(-0.0f);
+                const __m256 _NotNeutralZero = _mm256_add_ps(_mm256_setzero_ps(), _NegatveZero);
+                const __m256 _NeutralZero    = _mm256_xor_ps(_NotNeutralZero, _NegatveZero);
+                return _NeutralZero;
+            }
+
+            static __m256 _Partial_sum_within_vector_avx(const __m256 _Val, const __m256 _Zero) noexcept {
                 // In-lane parallel sum
-                const __m256 _Sh1  = _mm256_castsi256_ps(_mm256_bslli_epi128(_mm256_castps_si256(_Val), 4));
-                const __m256 _Val1 = _mm256_add_ps(_Val, _Sh1);
-                const __m256 _Sh2  = _mm256_shuffle_ps(_mm256_setzero_ps(), _Val1, _MM_SHUFFLE(1, 0, 0, 0));
+                const __m256i _Sh1 = _mm256_alignr_epi8(_mm256_castps_si256(_Val), _mm256_castps_si256(_Zero), 12);
+                const __m256 _Val1 = _mm256_add_ps(_Val, _mm256_castsi256_ps(_Sh1));
+                const __m256 _Sh2  = _mm256_shuffle_ps(_Zero, _Val1, _MM_SHUFFLE(1, 0, 0, 0));
                 const __m256 _Val2 = _mm256_add_ps(_Val1, _Sh2);
                 // Propagate low lane sum across high lane
                 const __m128 _Val2_lo         = _mm256_castps256_ps128(_Val2);
                 const __m128 _Low_lane_sum    = _mm_shuffle_ps(_Val2_lo, _Val2_lo, _MM_SHUFFLE(3, 3, 3, 3));
-                const __m256 _Low_lane_sum_hi = _mm256_insertf128_ps(_mm256_setzero_ps(), _Low_lane_sum, 1);
+                const __m256 _Low_lane_sum_hi = _mm256_insertf128_ps(_Zero, _Low_lane_sum, 1);
                 const __m256 _Val3            = _mm256_add_ps(_Val2, _Low_lane_sum_hi);
                 return _Val3;
             }
@@ -12348,10 +12368,18 @@ namespace {
                 return _mm_cvtss_f32(_Val);
             }
 
-            static __m128 _Partial_sum_within_vector_sse(const __m128 _Val) noexcept {
-                const __m128 _Sh1  = _mm_castsi128_ps(_mm_bslli_si128(_mm_castps_si128(_Val), 4));
-                const __m128 _Val1 = _mm_add_ps(_Val, _Sh1);
-                const __m128 _Sh2  = _mm_shuffle_ps(_mm_setzero_ps(), _Val1, _MM_SHUFFLE(1, 0, 0, 0));
+            static __m128 _Zero_sse() noexcept {
+                // Compute "neutral" zero; see _Partial_sum_traits<float>::_Zero_avx()
+                const __m128 _NegatveZero    = _mm_set1_ps(-0.0f);
+                const __m128 _NotNeutralZero = _mm_add_ps(_mm_setzero_ps(), _NegatveZero);
+                const __m128 _NeutralZero    = _mm_xor_ps(_NotNeutralZero, _NegatveZero);
+                return _NeutralZero;
+            }
+
+            static __m128 _Partial_sum_within_vector_sse(const __m128 _Val, const __m128 _Zero) noexcept {
+                const __m128i _Sh1 = _mm_alignr_epi8(_mm_castps_si128(_Val), _mm_castps_si128(_Zero), 12);
+                const __m128 _Val1 = _mm_add_ps(_Val, _mm_castsi128_ps(_Sh1));
+                const __m128 _Sh2  = _mm_shuffle_ps(_Zero, _Val1, _MM_SHUFFLE(1, 0, 0, 0));
                 const __m128 _Val2 = _mm_add_ps(_Val1, _Sh2);
                 return _Val2;
             }
@@ -12407,14 +12435,22 @@ namespace {
                 return _mm256_cvtsd_f64(_Val);
             }
 
-            static __m256d _Partial_sum_within_vector_avx(const __m256d _Val) noexcept {
+            static __m256d _Zero_avx() noexcept {
+                // Compute neutral zero; see _Partial_sum_traits<float>::_Zero_avx()
+                const __m256d _NegatveZero    = _mm256_set1_pd(-0.0);
+                const __m256d _NotNeutralZero = _mm256_add_pd(_mm256_setzero_pd(), _NegatveZero);
+                const __m256d _NeutralZero    = _mm256_xor_pd(_NotNeutralZero, _NegatveZero);
+                return _NeutralZero;
+            }
+
+            static __m256d _Partial_sum_within_vector_avx(const __m256d _Val, const __m256d _Zero) noexcept {
                 // In-lane parallel sum
-                const __m256d _Sh   = _mm256_shuffle_pd(_mm256_setzero_pd(), _Val, 0);
+                const __m256d _Sh   = _mm256_shuffle_pd(_Zero, _Val, 0);
                 const __m256d _Val1 = _mm256_add_pd(_Val, _Sh);
                 // Propagate low lane sum across high lane
                 const __m128d _Val2_lo         = _mm256_castpd256_pd128(_Val1);
                 const __m128d _Low_lane_sum    = _mm_shuffle_pd(_Val2_lo, _Val2_lo, 0x3);
-                const __m256d _Low_lane_sum_hi = _mm256_insertf128_pd(_mm256_setzero_pd(), _Low_lane_sum, 1);
+                const __m256d _Low_lane_sum_hi = _mm256_insertf128_pd(_Zero, _Low_lane_sum, 1);
                 const __m256d _Val2            = _mm256_add_pd(_Val1, _Low_lane_sum_hi);
                 return _Val2;
             }
@@ -12443,8 +12479,17 @@ namespace {
                 return _mm_cvtsd_f64(_Val);
             }
 
-            static __m128d _Partial_sum_within_vector_sse(const __m128d _Val) noexcept {
-                const __m128d _Sh   = _mm_shuffle_pd(_mm_setzero_pd(), _Val, 0);
+            static __m128d _Zero_sse() noexcept {
+                // Compute "neutral" zero; see _Partial_sum_traits<float>::_Zero_avx()
+                const __m128d _NegatveZero    = _mm_set1_pd(-0.0);
+                const __m128d _NotNeutralZero = _mm_add_pd(_mm_setzero_pd(), _NegatveZero);
+                const __m128d _NeutralZero    = _mm_xor_pd(_NotNeutralZero, _NegatveZero);
+                return _NeutralZero;
+            }
+
+            static __m128d _Partial_sum_within_vector_sse(const __m128d _Val, const __m128d _Zero) noexcept {
+                // Compute "neutral" zero; see _Partial_sum_traits<float>::_Partial_sum_within_vector_avx()
+                const __m128d _Sh   = _mm_shuffle_pd(_Zero, _Val, 0);
                 const __m128d _Val1 = _mm_add_pd(_Val, _Sh);
                 return _Val1;
             }
@@ -12477,10 +12522,11 @@ namespace {
                 const void* _Stop = _First;
                 _Advance_bytes(_Stop, _Avx_length);
 
-                auto _Carry = _Traits::_Set_avx(_Init);
+                const auto _Zero = _Traits::_Zero_avx();
+                auto _Carry      = _Traits::_Set_avx(_Init);
                 do {
                     const auto _Val0 = _Traits::_Load_avx(_First);
-                    const auto _Val1 = _Traits::_Partial_sum_within_vector_avx(_Val0);
+                    const auto _Val1 = _Traits::_Partial_sum_within_vector_avx(_Val0, _Zero);
                     const auto _Val2 = _Traits::template _Update_with_carry_avx<_In>(_Val1, _Carry);
                     _Traits::_Store_avx(_Dest, _Val2);
 
@@ -12491,7 +12537,7 @@ namespace {
                 if (_Length & 0x10) {
                     auto _Carry_sse  = _Traits::_Sse_from_avx(_Carry);
                     const auto _Val0 = _Traits::_Load_sse(_First);
-                    const auto _Val1 = _Traits::_Partial_sum_within_vector_sse(_Val0);
+                    const auto _Val1 = _Traits::_Partial_sum_within_vector_sse(_Val0, _Traits::_Sse_from_avx(_Zero));
                     const auto _Val2 = _Traits::template _Update_with_carry_sse<_In>(_Val1, _Carry_sse);
                     _Traits::_Store_sse(_Dest, _Val2);
                     _Carry = _Traits::_Avx_from_sse(_Carry_sse);
@@ -12507,10 +12553,11 @@ namespace {
                 const void* _Stop = _First;
                 _Advance_bytes(_Stop, _Sse_length);
 
-                auto _Carry = _Traits::_Set_sse(_Init);
+                const auto _Zero = _Traits::_Zero_sse();
+                auto _Carry      = _Traits::_Set_sse(_Init);
                 do {
                     const auto _Val0 = _Traits::_Load_sse(_First);
-                    const auto _Val1 = _Traits::_Partial_sum_within_vector_sse(_Val0);
+                    const auto _Val1 = _Traits::_Partial_sum_within_vector_sse(_Val0, _Zero);
                     const auto _Val2 = _Traits::template _Update_with_carry_sse<_In>(_Val1, _Carry);
                     _Traits::_Store_sse(_Dest, _Val2);
 
